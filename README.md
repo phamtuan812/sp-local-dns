@@ -106,3 +106,24 @@ python gen_certs.py
 $env:BIND_IP="127.0.0.1"; $env:DNS_PORT="15353"; $env:DOT_PORT="18530"; $env:HTTPS_PORT="18443"; $env:PORTAL_PORT="18089"
 node test_e2e.js
 ```
+
+---
+
+## Ủng hộ dự án (Donate)
+
+Nếu dự án hữu ích với bạn, bạn có thể mời tác giả một ly cà phê qua VietQR / MB Bank:
+
+<p align="center">
+  <img src="assets/donate-qr.jpg" alt="VietQR Donate - MB Bank - PHAM VU TUAN ANH" width="280" />
+</p>
+
+| Thông tin | Chi tiết |
+|---|---|
+| **Ngân hàng** | MB Bank (Ngân hàng Quân đội) |
+| **Số tài khoản** | `081220061983` |
+| **Chủ tài khoản** | `PHAM VU TUAN ANH` |
+
+---
+
+## Giấy phép
+Phát hành theo giấy phép **MIT License** — xem chi tiết tại [LICENSE](LICENSE).
