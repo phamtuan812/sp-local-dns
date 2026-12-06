@@ -10,14 +10,19 @@ const https = require("node:https");
 const path = require("node:path");
 const tls = require("node:tls");
 
+const { createDnsServers, isPrivateOrLoopbackIp } = require("./dns_server");
 const { createSpotifyPatcher } = require("./sp_patcher");
 
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
 if (process.env.BIND_IP) cfg.bindIp = process.env.BIND_IP;
+if (process.env.PUBLIC_IP !== undefined) cfg.publicIp = process.env.PUBLIC_IP;
 if (process.env.DNS_PORT) cfg.dnsPort = Number(process.env.DNS_PORT);
 if (process.env.DOT_PORT) cfg.dotPort = Number(process.env.DOT_PORT);
 if (process.env.HTTPS_PORT) cfg.httpsPort = Number(process.env.HTTPS_PORT);
 if (process.env.PORTAL_PORT) cfg.portalPort = Number(process.env.PORTAL_PORT);
+
+const connectIp = cfg.bindIp === "0.0.0.0" ? "127.0.0.1" : cfg.bindIp;
+const advertiseIp = (cfg.publicIp && String(cfg.publicIp).trim()) || connectIp;
 
 const caPem = fs.readFileSync(path.join(__dirname, "certs", "ca.crt"));
 
@@ -417,16 +422,67 @@ function testPatcherUnit() {
   });
   assert.equal(badRes.modified, false);
   console.log("[PASS] Unit: Malformed protobuf fail-safe returned unmodified payload");
+
+  // D. Public IP classification
+  assert.equal(isPrivateOrLoopbackIp("127.0.0.1"), true);
+  assert.equal(isPrivateOrLoopbackIp("::ffff:192.168.1.5"), true);
+  assert.equal(isPrivateOrLoopbackIp("100.64.12.34"), true);
+  assert.equal(isPrivateOrLoopbackIp("203.0.113.10"), false);
+  console.log("[PASS] Unit: isPrivateOrLoopbackIp classifies LAN/Tailscale vs Public IPs");
+}
+
+async function testPublicDnsGuardUnit() {
+  const pubCfg = {
+    ...cfg,
+    bindIp: "0.0.0.0",
+    publicIp: "203.0.113.55",
+    allowPublicRecursiveDns: false,
+  };
+  const dummyStats = { dnsQueries: 0, dnsHijacked: 0, dnsRefused: 0, upstreamErrors: 0 };
+  const dummyTls = {
+    key: fs.readFileSync(path.join(__dirname, "certs", "server.key")),
+    cert: fs.readFileSync(path.join(__dirname, "certs", "server.crt")),
+  };
+  const dns = createDnsServers(pubCfg, dummyTls, dummyStats);
+  try {
+    // Public client querying hijacked spclient -> returns publicIp
+    const rHijack = parseDnsSummary(
+      await dns.handleWireQuery(buildDnsQuery("spclient.wg.spotify.com", 1), "udp", "198.51.100.7")
+    );
+    assert.equal(rHijack.rcode, 0);
+    assert.equal(rHijack.lastIpv4, "203.0.113.55");
+
+    // Public client querying non-Spotify domain -> REFUSED (RCODE=5) to prevent open resolver abuse
+    const rRefused = parseDnsSummary(
+      await dns.handleWireQuery(buildDnsQuery("example.com", 1), "udp", "198.51.100.7")
+    );
+    assert.equal(rRefused.rcode, 5, "Public recursive query for unrelated domain must be REFUSED");
+    assert.equal(rRefused.ancount, 0);
+    assert.equal(dummyStats.dnsRefused, 1);
+
+    // Public client querying splitMatchDomain (login5.spotify.com) -> forwarded (not REFUSED, not hijacked)
+    const rSpBypass = parseDnsSummary(
+      await dns.handleWireQuery(buildDnsQuery("login5.spotify.com", 1), "doh", "198.51.100.7")
+    );
+    assert.equal(rSpBypass.rcode, 0);
+    assert.ok(rSpBypass.ancount >= 1);
+    assert.notEqual(rSpBypass.lastIpv4, "203.0.113.55");
+    console.log("[PASS] Unit: Public DNS guard (spclient -> publicIp, login5 -> forward, example.com -> REFUSED)");
+  } finally {
+    dns.close();
+  }
 }
 
 async function run() {
   testPatcherUnit();
+  await testPublicDnsGuardUnit();
 
   const srv = spawn(process.execPath, [path.join(__dirname, "server.js")], {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
       BIND_IP: cfg.bindIp,
+      PUBLIC_IP: advertiseIp,
       DNS_PORT: String(cfg.dnsPort),
       DOT_PORT: String(cfg.dotPort),
       HTTPS_PORT: String(cfg.httpsPort),
@@ -437,34 +493,34 @@ async function run() {
   srv.stderr.on("data", (d) => process.stderr.write("[SRV-ERR] " + d.toString()));
 
   try {
-    await waitForPortal(`http://${cfg.bindIp}:${cfg.portalPort}/status`);
+    await waitForPortal(`http://${connectIp}:${cfg.portalPort}/status`);
 
     // 1. UDP/53 Selective DNS Hijack + QUIC/AAAA Suppression + Selective Bypass
     const rWg = parseDnsSummary(
-      await udpDnsQuery(cfg.bindIp, cfg.dnsPort, buildDnsQuery("spclient.wg.spotify.com", 1))
+      await udpDnsQuery(connectIp, cfg.dnsPort, buildDnsQuery("spclient.wg.spotify.com", 1))
     );
     assert.equal(rWg.rcode, 0);
     assert.equal(rWg.ancount, 1);
-    assert.equal(rWg.lastIpv4, cfg.bindIp);
+    assert.equal(rWg.lastIpv4, advertiseIp);
     console.log("[PASS] UDP/53 A spclient.wg.spotify.com ->", rWg.lastIpv4);
 
     const rReg = parseDnsSummary(
-      await udpDnsQuery(cfg.bindIp, cfg.dnsPort, buildDnsQuery("gew1-spclient.spotify.com", 1))
+      await udpDnsQuery(connectIp, cfg.dnsPort, buildDnsQuery("gew1-spclient.spotify.com", 1))
     );
     assert.equal(rReg.rcode, 0);
     assert.equal(rReg.ancount, 1);
-    assert.equal(rReg.lastIpv4, cfg.bindIp);
+    assert.equal(rReg.lastIpv4, advertiseIp);
     console.log("[PASS] UDP/53 A gew1-spclient.spotify.com ->", rReg.lastIpv4);
 
     const rAAAA = parseDnsSummary(
-      await udpDnsQuery(cfg.bindIp, cfg.dnsPort, buildDnsQuery("spclient.wg.spotify.com", 28))
+      await udpDnsQuery(connectIp, cfg.dnsPort, buildDnsQuery("spclient.wg.spotify.com", 28))
     );
     assert.equal(rAAAA.rcode, 0);
     assert.equal(rAAAA.ancount, 0);
     console.log("[PASS] UDP/53 AAAA spclient.wg.spotify.com -> NOERROR(0)");
 
     const rHTTPS = parseDnsSummary(
-      await udpDnsQuery(cfg.bindIp, cfg.dnsPort, buildDnsQuery("gew1-spclient.spotify.com", 65))
+      await udpDnsQuery(connectIp, cfg.dnsPort, buildDnsQuery("gew1-spclient.spotify.com", 65))
     );
     assert.equal(rHTTPS.rcode, 0);
     assert.equal(rHTTPS.ancount, 0);
@@ -473,37 +529,37 @@ async function run() {
     // Non-spclient Spotify domains MUST bypass MITM and resolve to real Spotify IPs
     for (const bypassHost of ["login5.spotify.com", "accounts.spotify.com", "ap-gew1.spotify.com"]) {
       const rBypass = parseDnsSummary(
-        await udpDnsQuery(cfg.bindIp, cfg.dnsPort, buildDnsQuery(bypassHost, 1))
+        await udpDnsQuery(connectIp, cfg.dnsPort, buildDnsQuery(bypassHost, 1))
       );
       assert.equal(rBypass.rcode, 0);
       assert.ok(rBypass.ancount >= 1, `${bypassHost} should resolve upstream`);
-      assert.notEqual(rBypass.lastIpv4, cfg.bindIp, `${bypassHost} must NOT be hijacked`);
+      assert.notEqual(rBypass.lastIpv4, advertiseIp, `${bypassHost} must NOT be hijacked`);
       console.log(`[PASS] UDP/53 bypass ${bypassHost} -> ${rBypass.lastIpv4}`);
     }
 
     // 2. DoT (TLS 853)
     const rDot = parseDnsSummary(
-      await dotDnsQuery(cfg.bindIp, cfg.dotPort, cfg.dnsHostname, buildDnsQuery("guc3-spclient.spotify.com", 1))
+      await dotDnsQuery(connectIp, cfg.dotPort, cfg.dnsHostname, buildDnsQuery("guc3-spclient.spotify.com", 1))
     );
     assert.equal(rDot.ancount, 1);
-    assert.equal(rDot.lastIpv4, cfg.bindIp);
+    assert.equal(rDot.lastIpv4, advertiseIp);
     console.log("[PASS] DoT/853 A guc3-spclient.spotify.com ->", rDot.lastIpv4);
 
     // 3. DoH (HTTP/2 POST /dns-query on 443)
     const rDoh = await dohDnsQuery(
-      cfg.bindIp,
+      connectIp,
       cfg.httpsPort,
       cfg.dnsHostname,
       buildDnsQuery("spclient.wg.spotify.com", 1)
     );
     assert.equal(rDoh.status, 200);
     const dohSum = parseDnsSummary(rDoh.body);
-    assert.equal(dohSum.lastIpv4, cfg.bindIp);
+    assert.equal(dohSum.lastIpv4, advertiseIp);
     console.log("[PASS] DoH/443 (HTTP/2) A spclient.wg.spotify.com ->", dohSum.lastIpv4);
 
     // 4a. Direct ad & ondemand-selector block rules on MITM
     const adBlock = await httpsReq({
-      ip: cfg.bindIp,
+      ip: connectIp,
       port: cfg.httpsPort,
       servername: "gae2-spclient.spotify.com",
       method: "POST",
@@ -517,7 +573,7 @@ async function run() {
     // 4b. Live MITM HTTPS proxy check against spclient.wg.spotify.com & gew1-spclient.spotify.com
     // Unauthenticated POST returns 401 from real Spotify origin; verifies TLS SANs, upstream IP resolution, alt-svc strip & header stripping
     const liveWg = await httpsReq({
-      ip: cfg.bindIp,
+      ip: connectIp,
       port: cfg.httpsPort,
       servername: "spclient.wg.spotify.com",
       method: "POST",
@@ -533,7 +589,7 @@ async function run() {
     console.log(`[PASS] Live MITM spclient.wg.spotify.com/bootstrap/v1/bootstrap -> HTTP ${liveWg.status}, alt-svc stripped`);
 
     const liveReg = await httpsReq({
-      ip: cfg.bindIp,
+      ip: connectIp,
       port: cfg.httpsPort,
       servername: "gew1-spclient.spotify.com",
       method: "GET",
@@ -546,7 +602,7 @@ async function run() {
 
     // Unmanaged host guard
     const unman = await httpsReq({
-      ip: cfg.bindIp,
+      ip: connectIp,
       port: cfg.httpsPort,
       servername: "login5.spotify.com",
       method: "GET",
@@ -557,7 +613,7 @@ async function run() {
 
     // 5. Setup Portal + .mobileconfig + .module download checks
     const profRes = await httpGet(
-      `http://${cfg.bindIp}:${cfg.portalPort}/profiles/sp-local-dns-doh.mobileconfig`
+      `http://${connectIp}:${cfg.portalPort}/profiles/sp-local-dns-doh.mobileconfig`
     );
     assert.equal(profRes.status, 200);
     assert.equal(profRes.headers["content-type"], "application/x-apple-aspen-config");
@@ -567,12 +623,19 @@ async function run() {
     assert.ok(profXml.includes("<string>spotify.com</string>"));
     console.log("[PASS] Portal /profiles/sp-local-dns-doh.mobileconfig valid");
 
-    const modRes = await httpGet(`http://${cfg.bindIp}:${cfg.portalPort}/spotify.module`);
+    const wifiProfRes = await httpGet(
+      `http://${connectIp}:${cfg.portalPort}/profiles/sp-local-dns-doh-wifi-only.mobileconfig`
+    );
+    assert.equal(wifiProfRes.status, 200);
+    assert.ok(wifiProfRes.body.toString("utf8").includes("<string>WiFi</string>"));
+    console.log("[PASS] Portal /profiles/sp-local-dns-doh-wifi-only.mobileconfig valid");
+
+    const modRes = await httpGet(`http://${connectIp}:${cfg.portalPort}/spotify.module`);
     assert.equal(modRes.status, 200);
     assert.ok(modRes.body.toString("utf8").includes("[Script]"));
     console.log("[PASS] Portal /spotify.module downloadable");
 
-    const statusRes = await httpGet(`http://${cfg.bindIp}:${cfg.portalPort}/status`);
+    const statusRes = await httpGet(`http://${connectIp}:${cfg.portalPort}/status`);
     const st = JSON.parse(statusRes.body.toString("utf8"));
     console.log("[PASS] Setup Portal & live stats:", JSON.stringify(st));
     assert.ok(st.cacheHeadersStripped >= 1, "Expected if-none-match stripped counter >= 1");

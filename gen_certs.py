@@ -85,6 +85,15 @@ def generate_ca() -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
     return ca_key, ca_cert
 
 
+def get_advertise_ip(cfg: dict) -> str:
+    pub = str(cfg.get("publicIp") or "").strip()
+    bind = str(cfg.get("bindIp") or "").strip()
+    target = pub or bind
+    if not target or target == "0.0.0.0":
+        raise SystemExit("[FATAL] Set publicIp in config.json when bindIp is 0.0.0.0")
+    return target
+
+
 def generate_server_cert(
     ca_key: rsa.RSAPrivateKey,
     ca_cert: x509.Certificate,
@@ -92,6 +101,7 @@ def generate_server_cert(
 ) -> None:
     srv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.datetime.now(datetime.timezone.utc)
+    adv_ip = get_advertise_ip(cfg)
 
     # RFC 6125 / Apple iOS forbids partial-label wildcards like *-spclient.spotify.com.
     # Use *.spotify.com to cover regional *-spclient.spotify.com hosts, plus explicit
@@ -107,7 +117,10 @@ def generate_server_cert(
     })
 
     san_entries: list[x509.GeneralName] = [x509.DNSName(d) for d in sorted(dns_names)]
-    for ip_str in {cfg["bindIp"], "127.0.0.1"}:
+    san_ips = {adv_ip, "127.0.0.1"}
+    if cfg.get("bindIp") and cfg["bindIp"] != "0.0.0.0":
+        san_ips.add(cfg["bindIp"])
+    for ip_str in sorted(san_ips):
         try:
             san_entries.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
         except ValueError:
@@ -158,10 +171,10 @@ def generate_server_cert(
         )
     )
     (CERTS_DIR / "server.crt").write_bytes(srv_cert.public_bytes(serialization.Encoding.PEM))
-    print(f"[certs] Generated Server TLS cert (SANs: {', '.join(sorted(dns_names))}, IP: {cfg['bindIp']})")
+    print(f"[certs] Generated Server TLS cert (SANs: {', '.join(sorted(dns_names))}, IPs: {', '.join(sorted(san_ips))})")
 
 
-def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
+def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str, wifi_only: bool = False) -> str:
     ca_b64 = base64.b64encode(ca_der).decode("ascii")
     ca_b64_wrapped = "\n".join(ca_b64[i:i + 64] for i in range(0, len(ca_b64), 64))
 
@@ -169,8 +182,10 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
     ca_uuid = str(uuid.uuid4()).upper()
     dns_uuid = str(uuid.uuid4()).upper()
 
-    bind_ip = cfg["bindIp"]
+    target_ip = get_advertise_ip(cfg)
     dns_host = cfg["dnsHostname"]
+    scope_suffix = "wifi" if wifi_only else "all"
+    net_label = "Wi-Fi Only" if wifi_only else "Wi-Fi + 4G/5G"
 
     # SupplementalMatchDomains routes *.spotify.com to local DNS so regional
     # *-spclient.spotify.com hosts are seen; dns_server.js only hijacks spclient
@@ -199,7 +214,7 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
             <key>PayloadDisplayName</key>
             <string>SP-Local-DNS Root CA</string>
             <key>PayloadIdentifier</key>
-            <string>local.spdns.ca.{mode}</string>
+            <string>local.spdns.ca.{mode}.{scope_suffix}</string>
             <key>PayloadType</key>
             <string>com.apple.security.root</string>
             <key>PayloadUUID</key>
@@ -214,7 +229,7 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
                 <string>HTTPS</string>
                 <key>ServerAddresses</key>
                 <array>
-                    <string>{bind_ip}</string>
+                    <string>{target_ip}</string>
                 </array>
                 <key>ServerURL</key>
                 <string>https://{dns_host}/dns-query</string>
@@ -222,14 +237,14 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
                 <array>
 {match_domains_xml}
                 </array>"""
-        display_name = "SP-Local-DNS (Split DoH + CA)"
-        desc = f"Split-DNS over HTTPS ({bind_ip}:443) for Spotify spclient only + Root CA. Other traffic bypasses directly."
+        display_name = f"SP-Local-DNS (Split DoH · {net_label})"
+        desc = f"Split-DNS over HTTPS ({target_ip}:443, {net_label}) for Spotify spclient only + Root CA. Other traffic bypasses directly."
     elif mode == "dot":
         dns_settings = f"""                <key>DNSProtocol</key>
                 <string>TLS</string>
                 <key>ServerAddresses</key>
                 <array>
-                    <string>{bind_ip}</string>
+                    <string>{target_ip}</string>
                 </array>
                 <key>ServerName</key>
                 <string>{dns_host}</string>
@@ -237,23 +252,16 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
                 <array>
 {match_domains_xml}
                 </array>"""
-        display_name = "SP-Local-DNS (Split DoT + CA)"
-        desc = f"Split-DNS over TLS ({bind_ip}:853) for Spotify spclient only + Root CA. Other traffic bypasses directly."
+        display_name = f"SP-Local-DNS (Split DoT · {net_label})"
+        desc = f"Split-DNS over TLS ({target_ip}:853, {net_label}) for Spotify spclient only + Root CA. Other traffic bypasses directly."
     else:
         dns_settings = ""
         display_name = "SP-Local-DNS (CA Only)"
-        desc = f"Root CA only. Set Wi-Fi DNS manually to {bind_ip}."
+        desc = f"Root CA only. Set Wi-Fi DNS manually to {target_ip}."
 
     if dns_settings:
-        dns_payload = f"""
-        <dict>
-            <key>DNSSettings</key>
-            <dict>
-{dns_settings}
-            </dict>
-            <key>OnDemandRules</key>
-            <array>
-                <dict>
+        if wifi_only:
+            on_demand_xml = """                <dict>
                     <key>Action</key>
                     <string>Connect</string>
                     <key>InterfaceTypeMatch</key>
@@ -262,14 +270,29 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
                 <dict>
                     <key>Action</key>
                     <string>Disconnect</string>
-                </dict>
+                </dict>"""
+        else:
+            on_demand_xml = """                <dict>
+                    <key>Action</key>
+                    <string>Connect</string>
+                </dict>"""
+
+        dns_payload = f"""
+        <dict>
+            <key>DNSSettings</key>
+            <dict>
+{dns_settings}
+            </dict>
+            <key>OnDemandRules</key>
+            <array>
+{on_demand_xml}
             </array>
             <key>PayloadDescription</key>
-            <string>Smart DNS routing Spotify spclient to {bind_ip}</string>
+            <string>Smart DNS routing Spotify spclient to {target_ip} ({net_label})</string>
             <key>PayloadDisplayName</key>
-            <string>SP-Local-DNS ({mode.upper()})</string>
+            <string>SP-Local-DNS ({mode.upper()} · {net_label})</string>
             <key>PayloadIdentifier</key>
-            <string>local.spdns.dns.{mode}</string>
+            <string>local.spdns.dns.{mode}.{scope_suffix}</string>
             <key>PayloadType</key>
             <string>com.apple.dnsSettings.managed</string>
             <key>PayloadUUID</key>
@@ -292,7 +315,7 @@ def build_mobileconfig(ca_der: bytes, cfg: dict, mode: str) -> str:
     <key>PayloadDisplayName</key>
     <string>{display_name}</string>
     <key>PayloadIdentifier</key>
-    <string>local.spdns.profile.{mode}</string>
+    <string>local.spdns.profile.{mode}.{scope_suffix}</string>
     <key>PayloadOrganization</key>
     <string>SP-Local-DNS Lab</string>
     <key>PayloadRemovalDisallowed</key>
@@ -317,9 +340,16 @@ def main() -> None:
     generate_server_cert(ca_key, ca_cert, cfg)
 
     ca_der = ca_cert.public_bytes(serialization.Encoding.DER)
-    for mode in ("doh", "dot", "ca-only"):
-        out_path = PROFILES_DIR / f"sp-local-dns-{mode}.mobileconfig"
-        out_path.write_text(build_mobileconfig(ca_der, cfg, mode), encoding="utf-8")
+    allow_cellular = cfg.get("allowCellular", True)
+    outputs = [
+        ("sp-local-dns-doh.mobileconfig", "doh", not allow_cellular),
+        ("sp-local-dns-dot.mobileconfig", "dot", not allow_cellular),
+        ("sp-local-dns-doh-wifi-only.mobileconfig", "doh", True),
+        ("sp-local-dns-ca-only.mobileconfig", "ca-only", False),
+    ]
+    for filename, mode, wifi_only in outputs:
+        out_path = PROFILES_DIR / filename
+        out_path.write_text(build_mobileconfig(ca_der, cfg, mode, wifi_only=wifi_only), encoding="utf-8")
         print(f"[profiles] Wrote {out_path.name}")
 
 

@@ -1,7 +1,9 @@
 "use strict";
 
 function buildPortalHtml(cfg, stats) {
-  const ip = cfg.bindIp;
+  const ip = cfg.advertiseIp || (cfg.publicIp && cfg.publicIp.trim()) || cfg.bindIp;
+  const isPublic = Boolean(cfg.publicIp && cfg.publicIp.trim());
+  const netLabel = cfg.allowCellular !== false ? "Wi-Fi + 4G/5G" : "Wi-Fi Only";
   const portalUrl = `http://${ip}:${cfg.portalPort}`;
   const managedDomains = [
     ...(cfg.hijackDomains || []),
@@ -465,7 +467,7 @@ function buildPortalHtml(cfg, stats) {
       </div>
       <div class="live-pill">
         <span class="live-dot"></span>
-        <span id="liveState">ONLINE · SPLIT-DNS</span>
+        <span id="liveState">${isPublic ? "ONLINE · PUBLIC + LAN" : "ONLINE · SPLIT-DNS"}</span>
       </div>
     </header>
 
@@ -490,7 +492,7 @@ function buildPortalHtml(cfg, stats) {
 
       <a class="cta-primary" href="/profiles/sp-local-dns-doh.mobileconfig">
         <div class="cta-main-copy">
-          <span class="cta-main-title">Tải Profile Split-DoH + Root CA</span>
+          <span class="cta-main-title">Tải Profile Split-DoH + Root CA (${netLabel})</span>
           <span class="cta-main-sub">Chỉ hijack spclient.spotify.com · Login, CDN nhạc &amp; web khác đi thẳng</span>
         </div>
         <span class="cta-tag">Khuyên dùng</span>
@@ -499,10 +501,18 @@ function buildPortalHtml(cfg, stats) {
       <div class="btn-grid">
         <a class="cta-sec" href="/profiles/sp-local-dns-dot.mobileconfig">
           <div>
-            <span class="cta-sec-title">Split-DoT + CA</span>
+            <span class="cta-sec-title">Split-DoT + CA (${netLabel})</span>
             <span class="cta-sec-sub">DNS-over-TLS :${cfg.dotPort}</span>
           </div>
           <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </a>
+
+        <a class="cta-sec" href="/profiles/sp-local-dns-doh-wifi-only.mobileconfig">
+          <div>
+            <span class="cta-sec-title">Split-DoH (Wi-Fi Only)</span>
+            <span class="cta-sec-sub">Tự ngắt khi chuyển sang 4G/5G</span>
+          </div>
+          <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
         </a>
 
         <a class="cta-sec" href="/profiles/sp-local-dns-ca-only.mobileconfig">
