@@ -1,0 +1,82 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "regexFilter": "^https://(?:spclient\\.wg|[a-z0-9-]+-spclient)\\.spotify\\.com/ads/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "script", "image", "ping", "other", "media"]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "regexFilter": "^https://(?:spclient\\.wg|[a-z0-9-]+-spclient)\\.spotify\\.com/ad-logic/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "script", "image", "ping", "other"]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||adeventtracker.spotify.com/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "image", "ping", "other"]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "regexFilter": "^https://(?:spclient\\.wg|[a-z0-9-]+-spclient)\\.spotify\\.com/gabo-receiver-service/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "ping", "other"]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||audio-ak-spotify-com.akamaized.net/audio/ad",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "media", "other"]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||doubleclick.net/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "script", "image", "ping", "sub_frame", "other"]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||googlesyndication.com/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "script", "image", "ping", "sub_frame", "other"]
+    }
+  },
+  {
+    "id": 8,
+    "priority": 1,
+    "action": { "type": "block" },
+    "condition": {
+      "urlFilter": "||googleadservices.com/",
+      "initiatorDomains": ["open.spotify.com"],
+      "resourceTypes": ["xmlhttprequest", "script", "image", "ping", "sub_frame", "other"]
+    }
+  }
+]

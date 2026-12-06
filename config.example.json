@@ -1,0 +1,27 @@
+{
+  "bindIp": "192.168.1.100",
+  "dnsPort": 53,
+  "dotPort": 853,
+  "httpsPort": 443,
+  "portalPort": 8089,
+  "dnsHostname": "dns.splocal.test",
+  "upstreamDns": ["1.1.1.1", "8.8.8.8"],
+  "splitMatchDomains": [
+    "spotify.com"
+  ],
+  "hijackDomains": [
+    "spclient.wg.spotify.com"
+  ],
+  "hijackPatterns": [
+    "^[a-z0-9-]+-spclient\\.spotify\\.com$"
+  ],
+  "hijackSuffixes": [],
+  "excludePrefixes": [],
+  "patchOptions": {
+    "rewritePlatformToIpad": true,
+    "stripCacheHeaders": true,
+    "debug": false
+  },
+  "logAllDns": false,
+  "logRequests": true
+}

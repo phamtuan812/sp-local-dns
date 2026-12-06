@@ -1,0 +1,31 @@
+/* Spotify Web Player Ad & Upsell Cosmetic Cleanup */
+html.sp-ext-adblock [data-testid="ad-slot-container"],
+html.sp-ext-adblock [data-testid="in-feed-ad"],
+html.sp-ext-adblock [data-testid="leaderboard-ad"],
+html.sp-ext-adblock [data-testid="overlay-ad"],
+html.sp-ext-adblock [data-testid="billboard-ad"],
+html.sp-ext-adblock [data-testid="sponsor-card"],
+html.sp-ext-adblock [data-testid="ad-companion"],
+html.sp-ext-adblock [aria-label="Advertisement"],
+html.sp-ext-adblock [aria-label="Quảng cáo"],
+html.sp-ext-adblock .ad-slot {
+  display: none !important;
+}
+
+/* Optional: Hide Upgrade / Explore Premium / Download App upsells (EN + VI) */
+html.sp-ext-hide-upsell [data-testid="upgrade-button"],
+html.sp-ext-hide-upsell button[title*="Upgrade"],
+html.sp-ext-hide-upsell button[aria-label*="Upgrade"],
+html.sp-ext-hide-upsell button[title*="Premium"],
+html.sp-ext-hide-upsell button[aria-label*="Premium"],
+html.sp-ext-hide-upsell button[title*="Nâng cấp"],
+html.sp-ext-hide-upsell button[aria-label*="Nâng cấp"],
+html.sp-ext-hide-upsell a[href*="/premium"][data-testid],
+html.sp-ext-hide-upsell a[href="https://www.spotify.com/premium/"],
+html.sp-ext-hide-upsell a[href*="spotify.com/vn-vi/premium"],
+html.sp-ext-hide-upsell [data-testid="in-app-message"],
+html.sp-ext-hide-upsell [data-testid="marquee-modal"],
+html.sp-ext-hide-upsell [data-testid="upsell-banner"],
+html.sp-ext-hide-upsell a[href*="/download"][data-testid="download-app-button"] {
+  display: none !important;
+}
