@@ -211,28 +211,77 @@ Section "Installing Windows Service (SpLocalDns)"
 $svcName = "SpLocalDns"
 $nodePath = (Get-Command node).Source
 
-function Run-Nssm { param([string[]]$args)
-    $joined = ($args | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
-    cmd /c "`"$NssmExe`" $joined 1>nul 2>nul"
+function Run-Nssm {
+    param(
+        [string[]]$NssmArgs,
+        [switch]$IgnoreError
+    )
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $NssmExe @NssmArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    $msg = (($output | ForEach-Object { $_.ToString() }) -join " ").Trim()
+    if (-not $IgnoreError -and $code -ne 0) {
+        Fail "NSSM failed (exit=$code): nssm $($NssmArgs -join ' ') -> $msg"
+        exit 1
+    }
+    return [pscustomobject]@{ Code = $code; Output = $msg }
 }
 
-Run-Nssm @("stop",   $svcName)
-Run-Nssm @("remove", $svcName, "confirm")
-Run-Nssm @("install", $svcName, $nodePath, "$Root\server.js")
-Run-Nssm @("set", $svcName, "AppDirectory",   $Root)
-Run-Nssm @("set", $svcName, "Start",          "SERVICE_AUTO_START")
-Run-Nssm @("set", $svcName, "AppStdout",      "$Root\service.log")
-Run-Nssm @("set", $svcName, "AppStderr",      "$Root\service.err")
-Run-Nssm @("set", $svcName, "AppRotateFiles", "1")
-Run-Nssm @("set", $svcName, "AppRotateBytes", "10485760")
-Run-Nssm @("start", $svcName)
+if (-not (Test-Path $NssmExe)) {
+    Fail "NSSM executable missing at $NssmExe"
+    exit 1
+}
+
+Run-Nssm -NssmArgs @("stop",   $svcName) -IgnoreError | Out-Null
+Run-Nssm -NssmArgs @("remove", $svcName, "confirm") -IgnoreError | Out-Null
+for ($i = 0; $i -lt 10; $i++) {
+    if (-not (Get-Service $svcName -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 500
+}
+
+Remove-Item "$Root\service.err" -Force -ErrorAction SilentlyContinue
+
+Run-Nssm -NssmArgs @("install", $svcName, $nodePath, "$Root\server.js") | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "AppDirectory",   $Root) | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "Start",          "SERVICE_AUTO_START") | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "AppStdout",      "$Root\service.log") | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "AppStderr",      "$Root\service.err") | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "AppRotateFiles", "1") | Out-Null
+Run-Nssm -NssmArgs @("set", $svcName, "AppRotateBytes", "10485760") | Out-Null
+$startRes = Run-Nssm -NssmArgs @("start", $svcName) -IgnoreError
 
 Start-Sleep -Seconds 3
 $svc = Get-Service $svcName -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -eq "Running") {
     Ok "Service $svcName is running."
 } else {
-    Fail "Service not running (status: $($svc.Status)). Check $Root\service.err"
+    $st = if ($svc) { $svc.Status } else { "NOT_INSTALLED" }
+    Fail "Service not running (status: $st). Check $Root\service.err"
+    if ($startRes.Code -ne 0 -and $startRes.Output) {
+        Write-Host "--- nssm start (exit=$($startRes.Code)) ---" -ForegroundColor Yellow
+        Write-Host $startRes.Output
+    }
+    if (Test-Path "$Root\service.err") {
+        Write-Host "--- service.err ---" -ForegroundColor Yellow
+        Get-Content "$Root\service.err" -Tail 30
+    }
+    if (Test-Path "$Root\service.log") {
+        Write-Host "--- service.log ---" -ForegroundColor Yellow
+        Get-Content "$Root\service.log" -Tail 20
+    }
+    Write-Host "--- Port occupancy check ---" -ForegroundColor Yellow
+    foreach ($portNum in @($cfg.dnsPort, $cfg.dotPort, $cfg.httpsPort, $cfg.portalPort)) {
+        $tcpHolders = Get-NetTCPConnection -LocalPort $portNum -State Listen -ErrorAction SilentlyContinue
+        foreach ($h in $tcpHolders) {
+            $proc = Get-Process -Id $h.OwningProcess -ErrorAction SilentlyContinue
+            Write-Host "  TCP :$portNum -> PID=$($h.OwningProcess) ($($proc.ProcessName)) [$($h.LocalAddress)]"
+        }
+    }
     exit 1
 }
 
