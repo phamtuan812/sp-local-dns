@@ -41,7 +41,7 @@ function Stop-Spotify {
     }
 }
 
-function Update-SpotifyShortcuts([string]$TargetPath) {
+function Update-SpotifyEntryPoints([string]$TargetPath) {
     $wsh = New-Object -ComObject WScript.Shell
     $shortcutPaths = @(
         (Join-Path ([Environment]::GetFolderPath("Desktop")) "Spotify.lnk"),
@@ -61,6 +61,66 @@ function Update-SpotifyShortcuts([string]$TargetPath) {
                 Info "Could not update shortcut $lnkPath : $($_.Exception.Message)"
             }
         }
+    }
+
+    # Register HKCU spotify: URI protocol handler (overrides HKLM without requiring Admin)
+    $uriKey = "HKCU:\Software\Classes\spotify\shell\open\command"
+    try {
+        if ($TargetPath -ieq $SpotifyExe) {
+            if (Test-Path "HKCU:\Software\Classes\spotify") {
+                Remove-Item "HKCU:\Software\Classes\spotify" -Recurse -Force -ErrorAction SilentlyContinue
+                Ok "Restored default spotify: URI handler"
+            }
+        } else {
+            New-Item -Path $uriKey -Force | Out-Null
+            $newUri = "`"$TargetPath`" --protocol-uri=`"%1`""
+            Set-ItemProperty -Path $uriKey -Name "(default)" -Value $newUri
+            Ok "Registered HKCU spotify: URI handler -> $TargetPath"
+        }
+    } catch {
+        Info "Could not update spotify: URI handler: $($_.Exception.Message)"
+    }
+
+    # Update Windows Autostart entry (HKCU\...\Run\Spotify) so boot startup also loads sp_shield.dll
+    $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    if (Test-Path $runKey) {
+        try {
+            $curRun = (Get-ItemProperty $runKey -Name "Spotify" -ErrorAction SilentlyContinue).Spotify
+            if ($curRun -and ($curRun -match 'Spotify\.exe|sp_launcher\.exe')) {
+                $newRun = $curRun -replace '"[^"]*(?:Spotify\.exe|sp_launcher\.exe)"', "`"$TargetPath`""
+                Set-ItemProperty -Path $runKey -Name "Spotify" -Value $newRun
+                Ok "Updated Windows Startup entry -> $TargetPath"
+            }
+        } catch {
+            Info "Could not update Startup entry: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Set-SpotifyUpdateBlock([bool]$Enable) {
+    $updPath = Join-Path $env:LOCALAPPDATA "Spotify\Update"
+    $user = $env:USERNAME
+    if ($Enable) {
+        try {
+            if (Test-Path $updPath) {
+                cmd /c "icacls `"$updPath`" /remove:d `"$user`" /T /C 1>nul 2>nul"
+                Remove-Item $updPath -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            New-Item -ItemType Directory -Force -Path $updPath | Out-Null
+            # Deny Write + Delete on empty Update directory so Spotify cannot drop or replace installers
+            cmd /c "icacls `"$updPath`" /deny `"${user}:(OI)(CI)(W,D,DC)`" 1>nul 2>nul"
+            Ok "Locked auto-updater directory via ACL ($updPath)"
+        } catch {
+            Info "Could not lock Update directory: $($_.Exception.Message)"
+        }
+    } else {
+        try {
+            if (Test-Path $updPath) {
+                cmd /c "icacls `"$updPath`" /remove:d `"$user`" /T /C 1>nul 2>nul"
+                Remove-Item $updPath -Recurse -Force -ErrorAction SilentlyContinue
+                Ok "Unlocked auto-updater directory ($updPath)"
+            }
+        } catch {}
     }
 }
 
@@ -246,7 +306,9 @@ function Patch-XpuiSpaDotNet([string]$SpaPath) {
         @{ Re = 'isHptoHidden\s*:\s*(?:!1|false)\b'; Rep = 'isHptoHidden:!0' },
         @{ Re = '(enablePodcastCreatorSponsorships["'']?\s*,\s*default\s*:\s*)(?:!0|true)\b'; Rep = '${1}!1' },
         @{ Re = '\(0,[A-Za-z_$][\w$]*\.\$3\)\("catalogue"\)'; Rep = '"premium"' },
-        @{ Re = '(u\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*)\2\.ads\.root\.isPremium\b'; Rep = '${1}!0' }
+        @{ Re = '(u\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*)\2\.ads\.root\.isPremium\b'; Rep = '${1}!0' },
+        @{ Re = '(name\s*:\s*"hideUpgradeCTA"[^}]{0,120}?default\s*:\s*)(?:!1|false)\b'; Rep = '${1}!0' },
+        @{ Re = '(adsCoreConnector\.getSlot\([^)]+\);await\s+[A-Za-z_$][\w$]*\()([A-Za-z_$][\w$]*\?\.availableAds\?\?\[\])(\))'; Rep = '${1}[]${3}' }
     )
 
     $jsRewrites = 0
@@ -280,7 +342,8 @@ function Patch-XpuiSpaDotNet([string]$SpaPath) {
                     $sr.Dispose()
                     if ($txt.IndexOf("adsEnabled") -ge 0 -or $txt.IndexOf("isHptoHidden") -ge 0 -or
                         $txt.IndexOf("isPremium") -ge 0 -or $txt.IndexOf("catalogue") -ge 0 -or
-                        $txt.IndexOf("enablePodcastCreatorSponsorships") -ge 0) {
+                        $txt.IndexOf("enablePodcastCreatorSponsorships") -ge 0 -or
+                        $txt.IndexOf("hideUpgradeCTA") -ge 0 -or $txt.IndexOf("adsCoreConnector") -ge 0) {
                         foreach ($p in $patterns) {
                             $matchesCount = [regex]::Matches($txt, $p.Re).Count
                             if ($matchesCount -gt 0) {
@@ -345,7 +408,8 @@ if ($Uninstall) {
         $p = Join-Path $SpotifyDir $f
         if (Test-Path $p) { Remove-Item $p -Force; Ok "Removed $p" }
     }
-    if (Test-Path $SpotifyExe) { Update-SpotifyShortcuts $SpotifyExe }
+    Set-SpotifyUpdateBlock $false
+    if (Test-Path $SpotifyExe) { Update-SpotifyEntryPoints $SpotifyExe }
     if (Test-Path $XpuiSpa)    { Restore-XpuiSpa $XpuiSpa }
     if (-not $NoLaunch -and (Test-Path $SpotifyExe)) {
         Start-Process -FilePath $SpotifyExe -WorkingDirectory $SpotifyDir
@@ -462,7 +526,8 @@ if ($DebugLog) {
 Remove-Item (Join-Path $SpotifyDir "sp-win-shield.log") -Force -ErrorAction SilentlyContinue
 Ok "Deployed sp_shield.dll + sp_launcher.exe + sp-win-config.ini to $SpotifyDir"
 
-Update-SpotifyShortcuts (Join-Path $SpotifyDir "sp_launcher.exe")
+Update-SpotifyEntryPoints (Join-Path $SpotifyDir "sp_launcher.exe")
+Set-SpotifyUpdateBlock $true
 
 if (Test-Path $XpuiSpa) {
     Patch-XpuiSpaDotNet $XpuiSpa

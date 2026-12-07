@@ -182,9 +182,12 @@ def patch_js_text(name: str, text: str) -> tuple[str, int]:
         (r'adsEnabled\s*:\s*(?:!0|true)\b', 'adsEnabled:!1'),
         (r'isHptoHidden\s*:\s*(?:!1|false)\b', 'isHptoHidden:!0'),
         (r'(enablePodcastCreatorSponsorships["\']?\s*,\s*default\s*:\s*)(?:!0|true)\b', r'\1!1'),
-        # 2. Force client-side ProductState("catalogue") checks -> "premium" & isPremium selector -> !0
+        # 2. Force client-side ProductState("catalogue") checks -> "premium", isPremium selector -> !0,
+        #    native hideUpgradeCTA flag -> !0, and neutralize stream adSlot injection
         (r'\(0,[A-Za-z_$][\w$]*\.\$3\)\("catalogue"\)', '"premium"'),
         (r'(u\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*)\2\.ads\.root\.isPremium\b', r'\1!0'),
+        (r'(name\s*:\s*"hideUpgradeCTA"[^}]{0,120}?default\s*:\s*)(?:!1|false)\b', r'\1!0'),
+        (r'(adsCoreConnector\.getSlot\([^)]+\);await\s+[A-Za-z_$][\w$]*\()([A-Za-z_$][\w$]*\?\.availableAds\?\?\[\])(\))', r'\1[]\3'),
     ]
     for pat, rep in replacements:
         new_text, n = re.subn(pat, rep, text)
@@ -225,7 +228,7 @@ def patch_spa(spa_path: Path) -> None:
                 raw = html.encode("utf-8")
             elif item.filename.endswith(".js"):
                 txt = raw.decode("utf-8", errors="ignore")
-                if any(k in txt for k in ("adsEnabled", "isHptoHidden", "isPremium", "catalogue", "enablePodcastCreatorSponsorships")):
+                if any(k in txt for k in ("adsEnabled", "isHptoHidden", "isPremium", "catalogue", "enablePodcastCreatorSponsorships", "hideUpgradeCTA", "adsCoreConnector")):
                     new_txt, n = patch_js_text(item.filename, txt)
                     if n:
                         raw = new_txt.encode("utf-8")

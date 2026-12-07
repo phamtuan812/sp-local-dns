@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#pragma comment(lib, "advapi32.lib")
+
 namespace {
 
 // Minimal CEF3 C API definitions (verified against libcef.dll 156.x x64)
@@ -154,6 +156,7 @@ bool should_block_url(const std::string& lower_url) {
             "/premium-marketing/",
             "/trials-facade/",
             "/pendragon/",
+            "/megaphone/",
             "ads-fa.spotify.com",
             "adeventtracker.spotify.com",
             "doubleclick.net",
@@ -178,6 +181,7 @@ bool should_block_url(const std::string& lower_url) {
             "/log2/",
             "pixel.spotify.com",
             "pixel-static.spotify.com",
+            "crashdump.spotify.com",
             "sentry.io",
         };
         for (const char* pat : kTelemetryPatterns) {
@@ -362,6 +366,53 @@ bool install_inline_hook_x64(void* target_addr, void* hook_addr, void** out_tram
     return true;
 }
 
+void sync_entry_points_registry() {
+    std::wstring dir = get_module_dir(g_self_module);
+    if (dir.empty()) return;
+    std::wstring launcher = dir + L"\\sp_launcher.exe";
+    if (GetFileAttributesW(launcher.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+
+    // 1. Keep HKCU spotify: URI handler pointed at sp_launcher.exe (overrides HKLM without Admin)
+    HKEY h_uri = nullptr;
+    if (RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Classes\\spotify\\shell\\open\\command",
+            0, nullptr, 0, KEY_SET_VALUE, nullptr, &h_uri, nullptr) == ERROR_SUCCESS) {
+        std::wstring cmd = L"\"" + launcher + L"\" --protocol-uri=\"%1\"";
+        RegSetValueExW(
+            h_uri, nullptr, 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(cmd.c_str()),
+            static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))
+        );
+        RegCloseKey(h_uri);
+    }
+
+    // 2. If Spotify registered itself in HKCU Run, point it at sp_launcher.exe
+    HKEY h_run = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            0, KEY_QUERY_VALUE | KEY_SET_VALUE, &h_run) == ERROR_SUCCESS) {
+        wchar_t cur[1024] = {};
+        DWORD sz = sizeof(cur);
+        DWORD type = 0;
+        if (RegQueryValueExW(h_run, L"Spotify", nullptr, &type, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS &&
+            type == REG_SZ) {
+            std::wstring cur_str(cur);
+            if (cur_str.find(L"sp_launcher.exe") == std::wstring::npos) {
+                std::wstring new_val = L"\"" + launcher + L"\" --autostart --minimized";
+                RegSetValueExW(
+                    h_run, L"Spotify", 0, REG_SZ,
+                    reinterpret_cast<const BYTE*>(new_val.c_str()),
+                    static_cast<DWORD>((new_val.size() + 1) * sizeof(wchar_t))
+                );
+                write_log("OK", "Re-synced HKCU Run\\Spotify -> sp_launcher.exe");
+            }
+        }
+        RegCloseKey(h_run);
+    }
+}
+
 DWORD WINAPI init_hook_thread(LPVOID) {
     load_config(g_self_module);
     write_log("INIT", "SP-Local-DNS Windows Shield (sp_shield.dll) attached to main Spotify.exe");
@@ -392,6 +443,14 @@ DWORD WINAPI init_hook_thread(LPVOID) {
         write_log("OK", "Installed x64 inline hook on libcef.dll!cef_urlrequest_create");
     } else {
         write_log("ERR", "Prologue decode failed for libcef.dll!cef_urlrequest_create; hook skipped safely");
+    }
+
+    // Re-sync URI & Startup registry after Spotify finishes its own startup writes
+    for (int i = 0; i < 40 && !g_shutdown.load(); ++i) {
+        Sleep(100);
+    }
+    if (!g_shutdown.load()) {
+        sync_entry_points_registry();
     }
     return 0;
 }
