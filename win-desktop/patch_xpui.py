@@ -48,7 +48,7 @@ SHIELD_JS = r"""/* sp-win-shield-v1 */
   if (window.__SP_WIN_SHIELD__) return;
   window.__SP_WIN_SHIELD__ = true;
 
-  const BLOCK_RE = /(?:\/ads\/|\/ad-logic\/|\/ad-on-app-open|\/dac\/view\/|\/sponsoredplaylist|\/premium-marketing\/|\/trials-facade\/|\/pendragon\/.*FetchMessage|\/esperanto\/.*(?:ad|slot)|ads-fa\.spotify\.com|adeventtracker\.spotify\.com|doubleclick\.net|googlesyndication\.com|pagead2\.|sp:\/\/ads\/)/i;
+  const BLOCK_RE = /(?:\/ads\/|\/ad-logic\/|\/ad-on-app-open|\/ad-manager\/|\/capping-api\/|\/ondemand-selector\/|\/dac\/view\/|\/sponsoredplaylist|\/premium-marketing\/|\/trials-facade\/|\/pendragon\/.*FetchMessage|\/esperanto\/.*(?:ad|slot)|ads-fa\.spotify\.com|adeventtracker\.spotify\.com|doubleclick\.net|googlesyndication\.com|pagead2\.|sp:\/\/ads\/)/i;
   const CAP_RE = /\/device-capabilities\/v1\/capabilities(?:\?|$)/i;
 
   function toUrl(input) {
@@ -173,37 +173,24 @@ def default_spa_path() -> Path:
 def patch_js_text(name: str, text: str) -> tuple[str, int]:
     changes = 0
 
-    # Lock Redux ads root reducer setAdsEnabled -> false (verified in Spotify 1.312 pip-mini-player-snapshot.js)
-    new_text, n = re.subn(
-        r'(setAdsEnabled\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*\{\s*\2\.adsEnabled\s*=\s*)!0',
-        r'\1!1',
-        text,
-    )
-    if n:
-        text = new_text
-        changes += n
-
-    # Force initial adsEnabled:true -> !1
-    new_text, n = re.subn(r'adsEnabled\s*:\s*(?:!0|true)\b', 'adsEnabled:!1', text)
-    if n:
-        text = new_text
-        changes += n
-
-    # Force isHptoHidden:false -> !0
-    new_text, n = re.subn(r'isHptoHidden\s*:\s*(?:!1|false)\b', 'isHptoHidden:!0', text)
-    if n:
-        text = new_text
-        changes += n
-
-    # Disable desktop sponsorship / leaderboard rendering flags
-    new_text, n = re.subn(
-        r'(enablePodcastCreatorSponsorships["\']?\s*,\s*default\s*:\s*)(?:!0|true)\b',
-        r'\1!1',
-        text,
-    )
-    if n:
-        text = new_text
-        changes += n
+    # 1. Lock Redux ads root slice: adsEnabled=false, isPremium=true, isHptoHidden=true
+    replacements = [
+        (r'(setAdsEnabled\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*\{\s*\2\.adsEnabled\s*=\s*)!0', r'\1!1'),
+        (r'(initialState\s*:\s*\{[^}]*?)isPremium\s*:\s*(?:!1|false)\b', r'\1isPremium:!0'),
+        (r'(setPremium\s*:\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*[A-Za-z_$][\w$]*\s*\)\s*=>\s*\{\s*\2\.isPremium\s*=\s*)[^}]+(\})', r'\1!0\3'),
+        (r'(setHptoHidden\s*:\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*[A-Za-z_$][\w$]*\s*\)\s*=>\s*\{\s*\2\.isHptoHidden\s*=\s*)[^}]+(\})', r'\1!0\3'),
+        (r'adsEnabled\s*:\s*(?:!0|true)\b', 'adsEnabled:!1'),
+        (r'isHptoHidden\s*:\s*(?:!1|false)\b', 'isHptoHidden:!0'),
+        (r'(enablePodcastCreatorSponsorships["\']?\s*,\s*default\s*:\s*)(?:!0|true)\b', r'\1!1'),
+        # 2. Force client-side ProductState("catalogue") checks -> "premium" & isPremium selector -> !0
+        (r'\(0,[A-Za-z_$][\w$]*\.\$3\)\("catalogue"\)', '"premium"'),
+        (r'(u\s*:\s*([A-Za-z_$][\w$]*)\s*=>\s*)\2\.ads\.root\.isPremium\b', r'\1!0'),
+    ]
+    for pat, rep in replacements:
+        new_text, n = re.subn(pat, rep, text)
+        if n:
+            text = new_text
+            changes += n
 
     return text, changes
 
@@ -238,7 +225,7 @@ def patch_spa(spa_path: Path) -> None:
                 raw = html.encode("utf-8")
             elif item.filename.endswith(".js"):
                 txt = raw.decode("utf-8", errors="ignore")
-                if any(k in txt for k in ("adsEnabled", "isHptoHidden", "enablePodcastCreatorSponsorships")):
+                if any(k in txt for k in ("adsEnabled", "isHptoHidden", "isPremium", "catalogue", "enablePodcastCreatorSponsorships")):
                     new_txt, n = patch_js_text(item.filename, txt)
                     if n:
                         raw = new_txt.encode("utf-8")
