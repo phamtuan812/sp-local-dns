@@ -1,13 +1,16 @@
 param(
-    [string]$OutDll = ""
+    [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $WinDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$SrcCpp = Join-Path $WinDir "native\version_proxy.cpp"
-if (-not $OutDll) {
-    $OutDll = Join-Path $WinDir "native\version.dll"
+$ShieldCpp   = Join-Path $WinDir "native\sp_shield.cpp"
+$LauncherCpp = Join-Path $WinDir "native\sp_launcher.cpp"
+if (-not $OutDir) {
+    $OutDir = Join-Path $WinDir "native"
 }
+$OutDll = Join-Path $OutDir "sp_shield.dll"
+$OutExe = Join-Path $OutDir "sp_launcher.exe"
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vcvars = ""
@@ -39,16 +42,20 @@ $batContent = @"
 @echo off
 call "$vcvars" >nul
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++20 /O2 /W4 /permissive- /MT /LD /EHsc "$SrcCpp" /Fo"$objDir\version_proxy.obj" /Fe"$OutDll" /link /IMPLIB:"$objDir\version.lib" /OPT:REF /OPT:ICF
+cl /nologo /std:c++20 /O2 /W4 /permissive- /MT /LD /EHsc "$ShieldCpp" /Fo"$objDir\sp_shield.obj" /Fe"$OutDll" /link /IMPLIB:"$objDir\sp_shield.lib" /OPT:REF /OPT:ICF
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++20 /O2 /W4 /permissive- /MT /EHsc "$LauncherCpp" /Fo"$objDir\sp_launcher.obj" /Fe"$OutExe" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF
 exit /b %errorlevel%
 "@
 [System.IO.File]::WriteAllText($batPath, $batContent, (New-Object System.Text.ASCIIEncoding))
 
-Write-Host "[BUILD] Compiling x64 version.dll using MSVC..."
+Write-Host "[BUILD] Compiling x64 sp_shield.dll + sp_launcher.exe using MSVC..."
 cmd /c "`"$batPath`""
 if ($LASTEXITCODE -ne 0) {
     throw "MSVC build failed with exit code $LASTEXITCODE"
 }
 
-$info = Get-Item $OutDll
-Write-Host "[OK] Built $($info.FullName) ($($info.Length) bytes)"
+$dllInfo = Get-Item $OutDll
+$exeInfo = Get-Item $OutExe
+Write-Host "[OK] Built $($dllInfo.FullName) ($($dllInfo.Length) bytes)"
+Write-Host "[OK] Built $($exeInfo.FullName) ($($exeInfo.Length) bytes)"

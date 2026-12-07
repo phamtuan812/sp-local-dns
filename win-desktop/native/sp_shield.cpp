@@ -1,7 +1,7 @@
-// SP-Local-DNS Windows Desktop Native Shield (x64 version.dll proxy)
-// Targets Win32 Spotify (%APPDATA%\Spotify\Spotify.exe).
-// Forwards all 17 Windows version.dll exports to System32\version.dll and
-// hooks libcef.dll!cef_urlrequest_create to block ad/upsell/telemetry/update URLs.
+// SP-Local-DNS Windows Desktop Native Shield (x64 sp_shield.dll)
+// Loaded into main Win32 Spotify.exe via sp_launcher.exe before wWinMain.
+// Hooks libcef.dll!cef_urlrequest_create with an x64 inline trampoline to block
+// ad, upsell, telemetry, and desktop-update requests natively.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -17,25 +17,6 @@
 #include <cwctype>
 #include <string>
 #include <vector>
-
-// Pure PE export forwarders to the real Windows System32\version.dll
-#pragma comment(linker, "/export:GetFileVersionInfoA=C:\\Windows\\System32\\version.GetFileVersionInfoA,@1")
-#pragma comment(linker, "/export:GetFileVersionInfoByHandle=C:\\Windows\\System32\\version.GetFileVersionInfoByHandle,@2")
-#pragma comment(linker, "/export:GetFileVersionInfoExA=C:\\Windows\\System32\\version.GetFileVersionInfoExA,@3")
-#pragma comment(linker, "/export:GetFileVersionInfoExW=C:\\Windows\\System32\\version.GetFileVersionInfoExW,@4")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeA,@5")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeExA=C:\\Windows\\System32\\version.GetFileVersionInfoSizeExA,@6")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeExW=C:\\Windows\\System32\\version.GetFileVersionInfoSizeExW,@7")
-#pragma comment(linker, "/export:GetFileVersionInfoSizeW=C:\\Windows\\System32\\version.GetFileVersionInfoSizeW,@8")
-#pragma comment(linker, "/export:GetFileVersionInfoW=C:\\Windows\\System32\\version.GetFileVersionInfoW,@9")
-#pragma comment(linker, "/export:VerFindFileA=C:\\Windows\\System32\\version.VerFindFileA,@10")
-#pragma comment(linker, "/export:VerFindFileW=C:\\Windows\\System32\\version.VerFindFileW,@11")
-#pragma comment(linker, "/export:VerInstallFileA=C:\\Windows\\System32\\version.VerInstallFileA,@12")
-#pragma comment(linker, "/export:VerInstallFileW=C:\\Windows\\System32\\version.VerInstallFileW,@13")
-#pragma comment(linker, "/export:VerLanguageNameA=C:\\Windows\\System32\\version.VerLanguageNameA,@14")
-#pragma comment(linker, "/export:VerLanguageNameW=C:\\Windows\\System32\\version.VerLanguageNameW,@15")
-#pragma comment(linker, "/export:VerQueryValueA=C:\\Windows\\System32\\version.VerQueryValueA,@16")
-#pragma comment(linker, "/export:VerQueryValueW=C:\\Windows\\System32\\version.VerQueryValueW,@17")
 
 namespace {
 
@@ -270,7 +251,6 @@ size_t decode_safe_x64_prologue_len(const uint8_t* p, size_t max_bytes) {
     size_t i = 0;
     if (max_bytes == 0) return 0;
 
-    // Optional ENDBR64 (F3 0F 1E FA)
     if (max_bytes >= 4 && p[0] == 0xF3 && p[1] == 0x0F && p[2] == 0x1E && p[3] == 0xFA) {
         return 4;
     }
@@ -283,13 +263,10 @@ size_t decode_safe_x64_prologue_len(const uint8_t* p, size_t max_bytes) {
 
     uint8_t op = p[i++];
 
-    // PUSH r64 (50..57) or POP r64 (58..5F) or NOP (90)
     if ((op >= 0x50 && op <= 0x5F) || op == 0x90) {
         return i;
     }
 
-    // ModRM-based register/stack instructions common in x64 prologues:
-    // 89 (mov r/m, r), 8B (mov r, r/m), 8D (lea), 31/33 (xor), 85 (test), 83 (grp1 imm8), 81 (grp1 imm32)
     if (op == 0x89 || op == 0x8B || op == 0x8D || op == 0x31 || op == 0x33 ||
         op == 0x85 || op == 0x83 || op == 0x81) {
         if (i >= max_bytes) return 0;
@@ -297,11 +274,9 @@ size_t decode_safe_x64_prologue_len(const uint8_t* p, size_t max_bytes) {
         uint8_t mod = (modrm >> 6) & 3;
         uint8_t rm = modrm & 7;
 
-        // Fail closed on RIP-relative addressing (mod==0 && rm==5)
         if (mod == 0 && rm == 5) return 0;
 
         if (mod != 3 && rm == 4) {
-            // SIB byte follows
             if (i >= max_bytes) return 0;
             uint8_t sib = p[i++];
             if (mod == 0 && (sib & 7) == 5) {
@@ -317,7 +292,6 @@ size_t decode_safe_x64_prologue_len(const uint8_t* p, size_t max_bytes) {
         return (i <= max_bytes) ? i : 0;
     }
 
-    // MOV r64, imm32 (C7 /0) or MOV r32, imm32 (B8..BF without REX.W)
     if (op >= 0xB8 && op <= 0xBF) {
         size_t imm_sz = (rex & 0x08) ? 8 : 4;
         return (i + imm_sz <= max_bytes) ? (i + imm_sz) : 0;
@@ -327,7 +301,7 @@ size_t decode_safe_x64_prologue_len(const uint8_t* p, size_t max_bytes) {
 }
 
 bool install_inline_hook_x64(void* target_addr, void* hook_addr, void** out_trampoline) {
-    constexpr size_t kJmpSize = 14; // FF 25 00 00 00 00 <u64>
+    constexpr size_t kJmpSize = 14;
     const auto* code = static_cast<const uint8_t*>(target_addr);
 
     size_t stolen = 0;
@@ -345,7 +319,6 @@ bool install_inline_hook_x64(void* target_addr, void* hook_addr, void** out_tram
 
     auto* t = static_cast<uint8_t*>(tramp);
     std::memcpy(t, code, stolen);
-    // Append absolute indirect jump back to target_addr + stolen
     t[stolen + 0] = 0xFF;
     t[stolen + 1] = 0x25;
     t[stolen + 2] = 0x00;
@@ -386,30 +359,15 @@ bool install_inline_hook_x64(void* target_addr, void* hook_addr, void** out_tram
     return true;
 }
 
-bool is_main_spotify_process() {
-    wchar_t exe_path[MAX_PATH] = {};
-    DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return false;
-    std::wstring exe(exe_path, n);
-    std::transform(exe.begin(), exe.end(), exe.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-    if (exe.find(L"spotify.exe") == std::wstring::npos) return false;
-
-    const wchar_t* cmd = GetCommandLineW();
-    if (cmd && std::wcsstr(cmd, L"--type=") != nullptr) {
-        return false;
-    }
-    return true;
-}
-
 DWORD WINAPI init_hook_thread(LPVOID) {
     load_config(g_self_module);
-    write_log("INIT", "SP-Local-DNS Windows Shield loaded in main Spotify.exe process");
+    write_log("INIT", "SP-Local-DNS Windows Shield (sp_shield.dll) attached to main Spotify.exe");
 
     HMODULE h_cef = nullptr;
-    for (int i = 0; i < 300 && !g_shutdown.load(); ++i) {
+    for (int i = 0; i < 1200 && !g_shutdown.load(); ++i) {
         h_cef = GetModuleHandleW(L"libcef.dll");
         if (h_cef) break;
-        Sleep(100);
+        Sleep(25);
     }
     if (!h_cef || g_shutdown.load()) {
         write_log("WARN", "libcef.dll did not load within timeout");
@@ -441,11 +399,9 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self_module = hinst;
         DisableThreadLibraryCalls(hinst);
-        if (is_main_spotify_process()) {
-            InitializeCriticalSection(&g_log_cs);
-            g_log_cs_ready = true;
-            g_init_thread = CreateThread(nullptr, 0, init_hook_thread, nullptr, 0, nullptr);
-        }
+        InitializeCriticalSection(&g_log_cs);
+        g_log_cs_ready = true;
+        g_init_thread = CreateThread(nullptr, 0, init_hook_thread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shutdown.store(true);
         if (g_init_thread) {

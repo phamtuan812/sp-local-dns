@@ -12,3 +12,4 @@ Thumbs.db
 *.err
 win-desktop/native/build/
 win-desktop/native/*.dll
+win-desktop/native/*.exe

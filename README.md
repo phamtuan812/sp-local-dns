@@ -76,8 +76,9 @@ flowchart TD
 │   ├── popup.html / popup.js
 │   └── icons/
 └── win-desktop/             # Native x64 Shield cho app Spotify Desktop Win32 (Windows)
-    ├── native/version_proxy.cpp  # C++20 x64 version.dll proxy hook libcef!cef_urlrequest_create
-    ├── build_dll.ps1             # Tự tìm MSVC x64 (vswhere) và biên dịch version.dll
+    ├── native/sp_shield.cpp      # C++20 x64 DLL hook libcef!cef_urlrequest_create
+    ├── native/sp_launcher.cpp    # C++20 x64 GUI launcher nạp sp_shield.dll vào Spotify.exe
+    ├── build_dll.ps1             # Tự tìm MSVC x64 (vswhere) và biên dịch DLL + launcher
     ├── patch_xpui.py             # Patch Apps/xpui.spa (auto backup .bak, hỗ trợ --restore)
     ├── sp-win-config.ini         # Bật/tắt chặn ads, telemetry, auto-update, debug log
     └── install-win-desktop.ps1   # Cài 1-shot (+ -MigrateFromStore chuyển từ bản Store sang Win32)
@@ -87,7 +88,7 @@ flowchart TD
 
 ## Cài cho App Spotify Desktop trên Windows (Win32)
 
-> Core `Spotify.dll` trên Windows dùng OpenSSL/BoringSSL với Root CA nhúng riêng (không tin Windows Root CA), nên không dùng chung luồng MITM DNS như iOS. Module `win-desktop/` hoạt động hoàn toàn cục bộ bằng 2 lớp: proxy `version.dll` x64 hook `libcef.dll!cef_urlrequest_create` + patch `Apps\xpui.spa`.
+> Core `Spotify.dll` trên Windows dùng OpenSSL/BoringSSL với Root CA nhúng riêng (không tin Windows Root CA), nên không dùng chung luồng MITM DNS như iOS. Module `win-desktop/` hoạt động hoàn toàn cục bộ bằng 2 lớp: `sp_launcher.exe` nạp `sp_shield.dll` x64 vào process chính `Spotify.exe` để hook `libcef.dll!cef_urlrequest_create` + patch `Apps\xpui.spa`.
 
 1. Nếu đang cài bản **Microsoft Store (UWP)**, chuyển sang bản **Win32** (`%APPDATA%\Spotify`) và áp dụng patch trong 1 lệnh:
    ```powershell
