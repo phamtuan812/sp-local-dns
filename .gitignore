@@ -10,3 +10,5 @@ web-extension/_metadata/
 Thumbs.db
 *.log
 *.err
+win-desktop/native/build/
+win-desktop/native/*.dll

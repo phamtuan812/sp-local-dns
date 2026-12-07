@@ -67,15 +67,40 @@ flowchart TD
 ├── vendor/
 │   ├── spotify-json.js      # Pinned app2smile/rules@e2c6f341...
 │   └── spotify-proto.js     # Pinned app2smile/rules@e2c6f341...
-└── web-extension/           # Chrome / Edge / Brave Extension (Manifest V3) cho open.spotify.com
-    ├── manifest.json
-    ├── rules.json           # DNR chặn /ads, /ad-logic, adeventtracker, doubleclick
-    ├── inject_main.js       # Main-world: lọc fetch/XHR/Dealer WS + auto-mute ad + hotkeys
-    ├── bridge.js            # Sync storage <-> main world & bộ đếm blockedCount
-    ├── cosmetic.css         # Ẩn banner quảng cáo & nút nâng cấp Upsell
-    ├── popup.html / popup.js
-    └── icons/
+├── web-extension/           # Chrome / Edge / Brave Extension (Manifest V3) cho open.spotify.com
+│   ├── manifest.json
+│   ├── rules.json           # DNR chặn /ads, /ad-logic, adeventtracker, doubleclick
+│   ├── inject_main.js       # Main-world: lọc fetch/XHR/Dealer WS + auto-mute ad + hotkeys
+│   ├── bridge.js            # Sync storage <-> main world & bộ đếm blockedCount
+│   ├── cosmetic.css         # Ẩn banner quảng cáo & nút nâng cấp Upsell
+│   ├── popup.html / popup.js
+│   └── icons/
+└── win-desktop/             # Native x64 Shield cho app Spotify Desktop Win32 (Windows)
+    ├── native/version_proxy.cpp  # C++20 x64 version.dll proxy hook libcef!cef_urlrequest_create
+    ├── build_dll.ps1             # Tự tìm MSVC x64 (vswhere) và biên dịch version.dll
+    ├── patch_xpui.py             # Patch Apps/xpui.spa (auto backup .bak, hỗ trợ --restore)
+    ├── sp-win-config.ini         # Bật/tắt chặn ads, telemetry, auto-update, debug log
+    └── install-win-desktop.ps1   # Cài 1-shot (+ -MigrateFromStore chuyển từ bản Store sang Win32)
 ```
+
+---
+
+## Cài cho App Spotify Desktop trên Windows (Win32)
+
+> Core `Spotify.dll` trên Windows dùng OpenSSL/BoringSSL với Root CA nhúng riêng (không tin Windows Root CA), nên không dùng chung luồng MITM DNS như iOS. Module `win-desktop/` hoạt động hoàn toàn cục bộ bằng 2 lớp: proxy `version.dll` x64 hook `libcef.dll!cef_urlrequest_create` + patch `Apps\xpui.spa`.
+
+1. Nếu đang cài bản **Microsoft Store (UWP)**, chuyển sang bản **Win32** (`%APPDATA%\Spotify`) và áp dụng patch trong 1 lệnh:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1 -MigrateFromStore
+   ```
+2. Nếu đã cài sẵn bản **Win32** (`%APPDATA%\Spotify`):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1
+   ```
+3. Gỡ bỏ hoàn toàn và khôi phục `xpui.spa.bak`:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1 -Uninstall
+   ```
 
 ---
 
