@@ -33,31 +33,27 @@ Tải repo về máy (hoặc `git clone https://github.com/phamtuan812/sp-local-
 
 ## 2. Bản Windows Desktop App (Spotify Win32)
 
-> Phù hợp nếu bạn dùng **app Spotify cài trên Windows**.  
-> *Lưu ý kỹ thuật:* Core `Spotify.dll` trên Windows dùng OpenSSL/BoringSSL với Root CA nhúng riêng (không tin Windows Root CA), nên không dùng chung luồng MITM DNS như iOS. Module `win-desktop/` chạy độc lập hoàn toàn bằng 2 lớp: `sp_launcher.exe` nạp `sp_shield.dll` x64 vào process chính `Spotify.exe` để hook `libcef.dll!cef_urlrequest_create` (chặn `/ads/`, `/ad-logic/`, `/gabo-receiver-service/`, `/desktop-update/`) + patch `Apps\xpui.spa` (ẩn nút Upgrade, HPTO, billboard, ad slots).
+> Phù hợp nếu bạn dùng **app Spotify cài trên Windows**. **1-click tự cài hết — KHÔNG cần cài Visual Studio, Python hay Git trên máy mới.**  
+> *Lưu ý kỹ thuật:* Core `Spotify.dll` trên Windows dùng OpenSSL/BoringSSL với Root CA nhúng riêng (không tin Windows Root CA), nên không dùng chung luồng MITM DNS như iOS. Module `win-desktop/` chạy độc lập hoàn toàn bằng 2 lớp: `sp_launcher.exe` nạp `sp_shield.dll` x64 vào process chính `Spotify.exe` để hook `libcef.dll!cef_urlrequest_create` (chặn `/ads/`, `/ad-logic/`, `/capping-api/`, `/gabo-receiver-service/`, `/desktop-update/`) + patch `Apps\xpui.spa` (ẩn nút Upgrade, HPTO, billboard, ad slots và khóa trạng thái client-side Premium).
 
-### Yêu cầu
-- **Python 3.10+** (dùng để patch `xpui.spa`).
-- **Visual Studio 2022 Build Tools (Desktop development with C++ x64)** để biên dịch `sp_shield.dll` + `sp_launcher.exe` lần đầu.
+### Cách cài 1-click trên BẤT KỲ máy Windows 10/11 nào (không cần tải repo)
+- **Cách 1 — Dán 1 dòng vào PowerShell** (tự gỡ bản Store nếu có -> cài Win32 -> tải sẵn `sp_shield.dll` + `sp_launcher.exe` từ GitHub Release -> patch `xpui.spa` -> sửa shortcut -> mở Spotify):
+  ```powershell
+  irm https://raw.githubusercontent.com/phamtuan812/sp-local-dns/main/win-desktop/install-win-desktop.ps1 | iex
+  ```
+- **Cách 2 — Tải đúng 1 file [`install-spotify-windows.bat`](https://github.com/phamtuan812/sp-local-dns/releases/latest/download/install-spotify-windows.bat)** rồi nháy đúp chạy.
 
-### Cách cài đặt
-1. **Nếu máy đang cài Spotify bản Microsoft Store (UWP)** — tự gỡ bản Store, tải bản Win32 chính chủ (`%APPDATA%\Spotify`), build & cài shield + cập nhật shortcut Desktop/Start Menu trong 1 lệnh:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1 -MigrateFromStore
-   ```
-2. **Nếu máy đã cài sẵn Spotify bản Win32** (`%APPDATA%\Spotify`):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1
-   ```
-3. **Sử dụng hằng ngày:** chỉ cần bấm mở thẳng icon **Spotify** trên Desktop / Start Menu (không cần bật server `SP-Local-DNS`).
-4. **Xem log chặn realtime (tùy chọn):** đổi `debug=1` trong `%APPDATA%\Spotify\sp-win-config.ini` (hoặc cài thêm cờ `-DebugLog`), mở lại Spotify rồi chạy:
-   ```powershell
-   Get-Content "$env:APPDATA\Spotify\sp-win-shield.log" -Wait -Tail 30
-   ```
-5. **Gỡ cài đặt hoàn toàn & khôi phục gốc (`xpui.spa.bak` + shortcut):**
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\win-desktop\install-win-desktop.ps1 -Uninstall
-   ```
+### Sử dụng, xem log & gỡ cài đặt
+- **Dùng hằng ngày:** chỉ cần bấm mở thẳng icon **Spotify** trên Desktop / Start Menu (không cần chạy server `SP-Local-DNS`).
+- **Xem log chặn realtime (tùy chọn):** đổi `debug=1` trong `%APPDATA%\Spotify\sp-win-config.ini`, mở lại Spotify rồi chạy:
+  ```powershell
+  Get-Content "$env:APPDATA\Spotify\sp-win-shield.log" -Wait -Tail 30
+  ```
+- **Gỡ cài đặt hoàn toàn & khôi phục gốc (`xpui.spa.bak` + shortcut):**
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/phamtuan812/sp-local-dns/main/win-desktop/install-win-desktop.ps1))) -Uninstall
+  ```
+- *(Tùy chọn cho dev muốn tự biên dịch lại DLL từ C++ source: cần Visual Studio 2022 Build Tools C++ x64 rồi chạy `.\win-desktop\install-win-desktop.ps1 -Rebuild`.)*
 
 ---
 
@@ -147,7 +143,8 @@ flowchart TD
 
 ```text
 .
-├── setup.bat                # Menu chọn nhanh phiên bản (Web / Windows Desktop / iOS LAN / iOS VPS)
+├── install-spotify-windows.bat # 1-click cài cho Spotify Windows (tự chạy trên mọi máy, không cần VS/Python)
+├── setup.bat                   # Menu chọn nhanh phiên bản (Web / Windows Desktop / iOS LAN / iOS VPS)
 ├── config.example.json      # Mẫu cấu hình server iOS (bindIp=0.0.0.0, publicIp, allowCellular)
 ├── gen_certs.py             # Sinh Root CA, TLS Leaf Cert & 4 file .mobileconfig (Wi-Fi+4G/5G & Wi-Fi Only)
 ├── dns_server.js            # Smart DNS (UDP/TCP 53, DoT 853, DoH upstream + cache + public REFUSED guard)
